@@ -972,5 +972,52 @@ monthInputs.forEach(el=>el.addEventListener('change',()=>selectMonth(Number(el.v
 </script>
 </div>
 
-<dialog id="pm-dialog" aria-label="彤顏登錄費用"><div class="pm-dialog-bar"><span>彤顏診所 · 登錄費用</span><button id="pm-close" type="button" aria-label="關閉填寫視窗">×</button></div><iframe id="pm-frame" title="彤顏費用填寫表單" data-src="https://script.google.com/macros/s/AKfycbzaPGM9QByTu_oy541EcsaBrsfLF15FASvpm7K6WtlOvZTQ-oh_YIQD8E-au2SYeV_n/exec" referrerpolicy="strict-origin-when-cross-origin"></iframe><p class="pm-fallback">表單未顯示？<a href="https://script.google.com/macros/s/AKfycbzaPGM9QByTu_oy541EcsaBrsfLF15FASvpm7K6WtlOvZTQ-oh_YIQD8E-au2SYeV_n/exec" target="_blank" rel="noopener noreferrer">另開填寫視窗</a></p></dialog><script src="expense-entry.js?v=20261112-sso-v1" defer></script></body>
+<dialog id="pm-dialog" aria-label="彤顏登錄費用"><div class="pm-dialog-bar"><span>彤顏診所 · 登錄費用</span><button id="pm-close" type="button" aria-label="關閉填寫視窗">×</button></div><iframe id="pm-frame" credentialless title="彤顏費用填寫表單" data-src="https://script.google.com/macros/s/AKfycbzaPGM9QByTu_oy541EcsaBrsfLF15FASvpm7K6WtlOvZTQ-oh_YIQD8E-au2SYeV_n/exec" referrerpolicy="strict-origin-when-cross-origin"></iframe><p class="pm-fallback">沿用儀表板登入，只填實際廣告費，不含服務費與稅。</p></dialog>
+<style>
+#pm-loading{position:absolute;inset:49px 0 50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;background:#fffcf7;text-align:center;font:14px/1.8 "Microsoft JhengHei",sans-serif}
+#pm-loading[hidden],#pm-loading button[hidden]{display:none}#pm-loading button{border:0;border-radius:6px;background:#694e31;color:white;padding:12px 20px;min-height:44px;cursor:pointer;font:inherit}
+</style>
+<script>
+(() => {
+  'use strict';
+  const dialog=document.getElementById('pm-dialog'),opener=document.getElementById('pm-open'),frame=document.getElementById('pm-frame');
+  const expectedOrigin='https://n-akdizr76v3mhqsatbg7c4gsw7aijgczxqkvrlki-0lu-script.googleusercontent.com';
+  const loading=document.createElement('div'),message=document.createElement('p'),retry=document.createElement('button');
+  loading.id='pm-loading';loading.setAttribute('role','status');loading.hidden=true;
+  retry.type='button';retry.textContent='重新載入表單';retry.hidden=true;
+  loading.append(message,retry);dialog.append(loading);
+  let previousOverflow='',timer=null;
+  function loadFrame(){
+    clearTimeout(timer);loading.hidden=false;retry.hidden=true;
+    message.textContent='正在載入費用表單…';frame.style.visibility='hidden';
+    // Isolate Google's multi-account cookies; server-side Google token checks remain required.
+    frame.setAttribute('credentialless','');
+    const url=new URL(frame.dataset.src);
+    frame.dataset.channel=crypto.randomUUID();
+    url.searchParams.set('channel',frame.dataset.channel);frame.src=url.href;
+    timer=setTimeout(()=>{
+      message.textContent='費用表單未能載入，尚未送出任何資料。請重新載入表單；若仍失敗，請聯絡數位行銷部。';
+      retry.hidden=false;
+    },20000);
+  }
+  retry.addEventListener('click',loadFrame);
+  window.addEventListener('message',event=>{
+    if(event.origin!==expectedOrigin||!event.source||event.data?.type!=='ty-expense-ready'||
+      !frame.dataset.channel||event.data.channel!==frame.dataset.channel)return;
+    clearTimeout(timer);loading.hidden=true;frame.style.visibility='visible';
+  });
+  opener.addEventListener('click',()=>{
+    loadFrame();
+    previousOverflow=document.body.style.overflow;
+    dialog.showModal();document.body.style.overflow='hidden';
+  });
+  document.getElementById('pm-close').addEventListener('click',()=>dialog.close());
+  dialog.addEventListener('close',()=>{document.body.style.overflow=previousOverflow;opener.focus();});
+  // Destroy the embedded session when the dashboard signs out.
+  function clearSession(){clearTimeout(timer);loading.hidden=true;dialog.close();frame.removeAttribute('src');delete frame.dataset.channel;}
+  document.getElementById('sms-signout').addEventListener('click',clearSession);
+  window.addEventListener('ty:expense-signout',clearSession);
+})();
+
+</script></body>
 </html>
