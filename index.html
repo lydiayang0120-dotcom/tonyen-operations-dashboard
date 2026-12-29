@@ -387,7 +387,7 @@ body{padding:0}
   </section>
 
   <section class="sms-view" data-panel="budget" hidden>
-    <p class="lap-guide" id="lap-guide" hidden>品牌私域分 4 組：彤顏診所（彤顏醫美、彤顏健保、林口、永和合計）、琢顏、臻顏、玥顏。可在「預算類型」查看各組或合計。</p>
+    <p class="lap-guide" id="lap-guide" hidden>Google 關鍵字、Google 多媒體及 LAP 私域各分 4 組：彤顏診所（彤顏醫美、彤顏健保、林口、永和合計）、琢顏、臻顏、玥顏。可在「預算類型」查看各組或合計。</p>
     <div class="sms-controls">
       <label><span>預算類型</span><select id="sms-budget-type"><option value="all">全部預算</option><option value="meta">Meta 廣告</option><option value="g_keyword">Google 關鍵字</option><option value="g_display">Google 多媒體</option><option value="lap">LAP 品牌私域</option></select></label>
       <label><span>實際花費截至</span><select id="sms-budget-month"></select></label>
@@ -399,8 +399,8 @@ body{padding:0}
       <div class="sms-card"><div class="sms-label">全年預算執行率</div><div class="sms-value" id="sms-budget-rate"></div><div class="sms-note">目前花費 ÷ 全年預算</div></div>
     </div>
     <div class="sms-panel" id="lap-panel" hidden>
-      <div class="sms-panel-head"><h2>LAP 品牌私域</h2><span class="sms-legend" id="lap-month"></span></div>
-      <div class="sms-table-wrap"><table><thead><tr><th>組別</th><th>預算</th><th>實際花費</th><th>狀態</th></tr></thead><tbody id="sms-budget-split"></tbody></table></div>
+      <div class="sms-panel-head"><h2>各品牌實際廣告費</h2><span class="sms-legend" id="lap-month"></span></div>
+      <div class="sms-table-wrap"><table><thead><tr><th>品牌</th><th>Google 關鍵字</th><th>Google 多媒體</th><th>LAP 私域</th></tr></thead><tbody id="sms-budget-split"></tbody></table></div>
     </div>
     <div class="sms-grid">
       <div class="sms-panel">
@@ -476,7 +476,14 @@ function forFiscalYear(year) {
   const metaCodes = [...storeCodes,'brand'];
   const lapKeys = ['lapTy','lapZhuo','lapZhen','lapYue'];
   const lapNames = ["彤顏診所","琢顏","臻顏","玥顏"];
-  const budgetPlatformKeys = ['meta','g_keyword','g_display',...(year>=2027?lapKeys:['lap'])];
+  const groups = {g_keyword:lapKeys.map(k=>'kw'+k.slice(3)),g_display:lapKeys.map(k=>'disp'+k.slice(3)),lap:lapKeys};
+  const previousKeys=['meta','g_keyword','g_display',...lapKeys];
+  const budgetPlatformKeys = year>=2027 ? ['meta',...Object.values(groups).flat()] : ['meta','g_keyword','g_display','lap'];
+  const expenseKeys=new Map();
+  lapNames.forEach((name,i)=>{
+    for(const [key,platform] of [['g_keyword','G關鍵字'],['g_display','G多媒體'],['lap','LAP 品牌私域']])
+      expenseKeys.set(platform+'（'+name+'）',groups[key][i]);
+  });
   const metaCode = value => storeCode(value) || (value === '品牌整體' ? 'brand' : null);
   const sumComplete = values => values.length && values.every(Number.isFinite) ? values.reduce((a,b)=>a+b,0) : null;
   function monthIndex(row, field) {
@@ -542,13 +549,15 @@ function forFiscalYear(year) {
         platform === 'G關鍵字' ? 'g_keyword' :
         platform === 'G多媒體' ? 'g_display' :
         year===2026 && ['LAP 品牌私域','LAP廣告（品牌私域）'].includes(platform) ? 'lap' :
-        year>=2027 ? lapKeys[lapNames.findIndex(name=>platform==='LAP 品牌私域（'+name+'）')] : null;
+        year>=2027 ? expenseKeys.get(platform) : null;
       if (!key) throw new Error('年度預算出現未設定的平台。');
       const a = /待補|待匯入/.test(row['填寫狀態'] || '') ? null : number(row['實際花費']);
       add(grouped, monthIndex(row, '年度月序'), key, {b:number(row['預算金額']), a, partial:a === null || /部分|待補/.test(row['實際花費來源'] || '')});
     }
     const result = sorted(grouped);
-    if (result.length !== 12 || result.some(row => budgetPlatformKeys.some(key => !row[key]))) throw new Error('年度預算須具備十二個月份與完整的廣告平台及私域組別。');
+    // Only accept a complete prior schema during rollout or rollback, never a mix.
+    const expected=year===2027 && result.every(r=>r.g_keyword && r.g_display) ? previousKeys : budgetPlatformKeys;
+    if (result.length !== 12 || result.some(row => Object.keys(row).length!==expected.length+1 || expected.some(key => !row[key]))) throw new Error('年度預算須具備十二個月份與完整的廣告平台及私域組別。');
     return result;
   }
   const sumKnown = values => values.every(value => value === null) ? null : values.reduce((total, value) => total + (value ?? 0), 0);
@@ -573,7 +582,8 @@ function forFiscalYear(year) {
     return result;
   }
   function budgetAggregate(row,type) {
-    const keys=type==='all' ? budgetPlatformKeys : type==='lap' && year>=2027 ? lapKeys : [type];
+    const allKeys=year===2027 && row.g_keyword ? previousKeys : budgetPlatformKeys;
+    const keys=type==='all' ? allKeys : year>=2027 && !row[type] && Object.hasOwn(groups,type) ? groups[type] : [type];
     const list=keys.map(k=>row[k]);
     if(list.some(v=>!v)) throw Error('找不到預算組別。');
     return {configured:true,b:sumComplete(list.map(v=>v.b)),a:sumKnown(list.map(v=>v.a)),
@@ -712,10 +722,16 @@ function selectYear(value){
   const types=$('#sms-budget-type');
   const last=types.value;
   const options=[['all','全部預算'],['meta','Meta 廣告'],['g_keyword','Google 關鍵字'],['g_display','Google 多媒體'],['lap',year===2026?'LAP 品牌私域':'LAP 品牌私域（合計）']];
-  if(year>=2027)options.push(['lapTy','LAP｜彤顏診所（4 店）'],['lapZhuo','LAP｜琢顏'],['lapZhen','LAP｜臻顏'],['lapYue','LAP｜玥顏']);
+  if(year>=2027){
+    const names=['彤顏診所（4 店）','琢顏','臻顏','玥顏'];
+    for(const [prefix,title] of [['kw','Google 關鍵字'],['disp','Google 多媒體'],['lap','LAP']]){
+      if(prefix!=='lap' && !budgetRows[0].kwTy)continue;
+      ['Ty','Zhuo','Zhen','Yue'].forEach((suffix,i)=>options.push([prefix+suffix,title+'｜'+names[i]]));
+    }
+  }
   types.replaceChildren(...options.map(([key,label])=>new Option(label,key)));
   types.value=options.some(o=>o[0]===last)?last:'all';
-  $('#lap-guide').hidden=year===2026;
+  $('#lap-guide').hidden=year===2026 || !budgetRows[0].kwTy;
   selectMonth(cutoffs[year]);
 }
 function selectMonth(idx){
@@ -828,22 +844,22 @@ monthInputs.forEach(el=>el.addEventListener('change',()=>selectMonth(Number(el.v
     const fmt=n=>Number.isFinite(n)?String(year===2026?Math.round(n):Math.round((n+Number.EPSILON)*100)/100):'—';
     const unit=n=>Number.isFinite(n)?fmt(n)+'<span class="sms-unit">元</span>':'—';
     const type=$('#sms-budget-type').value,cutoff=Number($('#sms-budget-month').value);
-    const split=year===2027 && (type==='all'||type.startsWith('lap'));
+    const split=year===2027 && !!budgetRows[0].kwTy && type!=='meta';
     $('#lap-panel').hidden=!split;
     $('#sms-budget-split').innerHTML='';
     if(split){
-      $('#lap-month').textContent=months[cutoff]+' 單月｜新台幣';
-      const entries=[['lapTy','彤顏診所（4 店）'],['lapZhuo','琢顏'],['lapZhen','臻顏'],['lapYue','玥顏'],['lap','私域合計']];
-      $('#sms-budget-split').innerHTML=entries.map(([code,name])=>{
-        const v=budgetAggregate(budgetRows[cutoff],code);
-        const actual=code==='lap'&&v.partial?'—':fmt(v.a);
-        return '<tr data-current="'+(code===type||code==='lap'&&type==='all')+'"><td>'+name+'</td><td>'+fmt(v.b)+'</td><td>'+actual+'</td><td>'+(v.partial?'待補':'已填')+'</td></tr>';
+      $('#lap-month').textContent=months[cutoff]+' 單月｜新台幣，未填齊不列合計';
+      const entries=[['Ty','彤顏診所'],['Zhuo','琢顏'],['Zhen','臻顏'],['Yue','玥顏'],['','合計']];
+      $('#sms-budget-split').innerHTML=entries.map(([suffix,name])=>{
+        const keys=suffix?['kw','disp','lap'].map(p=>p+suffix):['g_keyword','g_display','lap'];
+        const values=keys.map(k=>budgetAggregate(budgetRows[cutoff],k));
+        return '<tr data-current="'+keys.includes(type)+'"><td>'+name+'</td>'+values.map(v=>'<td>'+(v.partial?'—':fmt(v.a))+'</td>').join('')+'</tr>';
       }).join('');
     }
     const selected=budgetRows.filter(r=>r.m<=cutoff);
     const annualValues=budgetRows.map(r=>budgetAggregate(r,type)).filter(v=>v.configured);
     const selectedValues=selected.map(r=>budgetAggregate(r,type)).filter(v=>v.configured);
-    const annual=sumComplete(annualValues.map(v=>v.b)),actual=(type==='lap'&&year>=2027&&selectedValues.some(v=>v.partial))?null:sumKnown(selectedValues.map(v=>v.a)),remaining=annual===null||actual===null||selectedValues.some(v=>v.partial)?null:annual-actual;
+    const annual=sumComplete(annualValues.map(v=>v.b)),actual=(['lap','g_keyword','g_display'].includes(type)&&year>=2027&&selectedValues.some(v=>v.partial))?null:sumKnown(selectedValues.map(v=>v.a)),remaining=annual===null||actual===null||selectedValues.some(v=>v.partial)?null:annual-actual;
     $('#sms-budget-total').innerHTML=unit(annual,'元');
     $('#sms-budget-actual').innerHTML=unit(actual,'元');
     $('#sms-budget-remaining').innerHTML=remaining===null?'—':remaining>=0?unit(remaining,'元'):'超支 '+unit(-remaining,'元');
@@ -853,8 +869,8 @@ monthInputs.forEach(el=>el.addEventListener('change',()=>selectMonth(Number(el.v
     const periodBudget=sumComplete(selectedValues.map(v=>v.b));
     $('#sms-budget-callout').textContent=annual===null?'年度預算尚未填齊。未填金額顯示「—」，預算或花費不完整時不計算剩餘金額及執行率。':'截至 '+months[cutoff]+' 的排定預算為 '+fmt(periodBudget)+' 元；已取得花費占期間預算 '+(periodBudget&&actual!==null&&!partial?pct(actual/periodBudget):'無法計算')+'。'+(partial?'尚有部分或未補花費，執行率與剩餘預算皆非最終結果。':'');
     const max=Math.max(...budgetRows.flatMap(r=>{const v=budgetAggregate(r,type);return [v.b,r.m<=cutoff?(v.a||0):0];}),1);
-    $('#sms-budget-bars').innerHTML=budgetRows.map(r=>{const v=budgetAggregate(r,type),a=r.m<=cutoff&&!(type==='lap'&&year>=2027&&v.partial)?v.a:null;return '<div class="sms-bar-row"><span>'+months[r.m].slice(2)+'</span><div><div class="sms-bar-track"><div class="sms-bar" style="width:'+(v.b/max*100)+'%;min-width:0"></div></div><div class="sms-bar-track" style="margin-top:4px"><div class="sms-bar sage" style="width:'+((a||0)/max*100)+'%;min-width:0"></div></div></div><span class="sms-bar-value">'+(r.m>cutoff?'未納入':fmt(a))+'</span></div>';}).join('');
-    $('#sms-budget-table').innerHTML=budgetRows.map(r=>{const v=budgetAggregate(r,type),a=r.m<=cutoff&&!(type==='lap'&&year>=2027&&v.partial)?v.a:null,rate=a===null||!v.b||v.partial?null:a/v.b,diff=a===null||v.b===null||v.partial?null:v.b-a;return '<tr data-current="'+(r.m===cutoff)+'"><td>'+months[r.m]+'</td><td>'+(v.configured?fmt(v.b):'—')+'</td><td>'+(a===null?'—':fmt(a))+'</td><td>'+(rate===null?'—':pct(rate))+'</td><td class="'+(diff!==null&&diff<0?'sms-status-warn':'')+'">'+(diff===null?'—':diff>=0?'剩餘 '+fmt(diff):'超支 '+fmt(-diff))+'</td><td>'+(!v.configured?'未規劃':r.m>cutoff?'未納入':a===null?(v.a!==null?'部分資料':v.b===null?'預算待確認':'待補'):v.partial?'部分資料':v.b===null?'已填／預算待確認':'已填')+'</td></tr>';}).join('');
+    $('#sms-budget-bars').innerHTML=budgetRows.map(r=>{const v=budgetAggregate(r,type),a=r.m<=cutoff&&!(['lap','g_keyword','g_display'].includes(type)&&year>=2027&&v.partial)?v.a:null;return '<div class="sms-bar-row"><span>'+months[r.m].slice(2)+'</span><div><div class="sms-bar-track"><div class="sms-bar" style="width:'+(v.b/max*100)+'%;min-width:0"></div></div><div class="sms-bar-track" style="margin-top:4px"><div class="sms-bar sage" style="width:'+((a||0)/max*100)+'%;min-width:0"></div></div></div><span class="sms-bar-value">'+(r.m>cutoff?'未納入':fmt(a))+'</span></div>';}).join('');
+    $('#sms-budget-table').innerHTML=budgetRows.map(r=>{const v=budgetAggregate(r,type),a=r.m<=cutoff&&!(['lap','g_keyword','g_display'].includes(type)&&year>=2027&&v.partial)?v.a:null,rate=a===null||!v.b||v.partial?null:a/v.b,diff=a===null||v.b===null||v.partial?null:v.b-a;return '<tr data-current="'+(r.m===cutoff)+'"><td>'+months[r.m]+'</td><td>'+(v.configured?fmt(v.b):'—')+'</td><td>'+(a===null?'—':fmt(a))+'</td><td>'+(rate===null?'—':pct(rate))+'</td><td class="'+(diff!==null&&diff<0?'sms-status-warn':'')+'">'+(diff===null?'—':diff>=0?'剩餘 '+fmt(diff):'超支 '+fmt(-diff))+'</td><td>'+(!v.configured?'未規劃':r.m>cutoff?'未納入':a===null?(v.a!==null?'部分資料':v.b===null?'預算待確認':'待補'):v.partial?'部分資料':v.b===null?'已填／預算待確認':'已填')+'</td></tr>';}).join('');
   }
   root.querySelectorAll('.sms-tab[data-view]').forEach(button=>button.addEventListener('click',()=>{
     root.querySelectorAll('.sms-tab[data-view]').forEach(b=>b.setAttribute('aria-selected',String(b===button)));
